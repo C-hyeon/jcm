@@ -215,11 +215,15 @@ describe('시나리오: 수험생 A', () => {
     expect(res.body.topics).toHaveLength(3);
     const hub = new Set(require('../seed/materials.json').map((m) => m.id));
     res.body.topics.flatMap((t) => t.materials).forEach((m) => expect(hub.has(m.id)).toBe(true));
-    expect(res.body.topics[0].title).toContain('SQL');
+    expect(['SQL', '코드 실행 결과', 'UML'].some((t) => res.body.topics[0].title.includes(t))).toBe(true); // 첫 주제는 취약 유형 TOP 3 중 하나(무작위)
     const fb = await request(app).patch(`/api/recommendations/${res.body.id}`).set('Authorization', A).send({ feedback: 'helpful' });
     expect(fb.status).toBe(200);
     const hist = await request(app).get('/api/recommendations?limit=5').set('Authorization', A);
     expect(hist.body.items[0].feedback).toBe('helpful');
+    // 다시 눌러도 허브 자료만 추천(직전 추천은 피하도록 이력을 참고)
+    const again = await request(app).post('/api/recommendations').set('Authorization', A);
+    expect(again.status).toBe(201);
+    again.body.topics.flatMap((t) => t.materials).forEach((m) => expect(hub.has(m.id)).toBe(true));
   });
 
   test('AI 차단 시 규칙 기반 대체 추천', async () => {

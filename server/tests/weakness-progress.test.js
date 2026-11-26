@@ -75,11 +75,33 @@ describe('UC-09 규칙 기반 대체 추천', () => {
   const mats = materials();
 
   test('추천 주제 3개, 자료는 모두 허브 등록 자료', () => {
-    const { topics } = ruleBasedRecommend({ weakTop: weak, subjects: subs, materials: mats });
+    const { topics } = ruleBasedRecommend({ weakTop: weak, subjects: subs, materials: mats, rng: () => 0 });
     expect(topics).toHaveLength(3);
     const ids = new Set(mats.map((m) => m.id));
     topics.flatMap((t) => t.materialIds).forEach((id) => expect(ids.has(id)).toBe(true));
     expect(topics[0].title).toContain(weak[0].typeTag); // 취약 유형 반영
+  });
+  test('누를 때마다 추천이 달라지고, 첫 주제는 항상 취약 유형', () => {
+    const ids = new Set(mats.map((m) => m.id));
+    const seen = new Set();
+    for (let i = 0; i < 30; i++) {
+      const { topics } = ruleBasedRecommend({ weakTop: weak, subjects: subs, materials: mats });
+      expect(topics).toHaveLength(3);
+      expect(new Set(topics.map((t) => t.title)).size).toBe(3); // 한 번에 같은 주제 중복 없음
+      expect(weak.some((w) => topics[0].title.includes(w.typeTag))).toBe(true);
+      topics.flatMap((t) => t.materialIds).forEach((id) => expect(ids.has(id)).toBe(true));
+      seen.add(JSON.stringify(topics.map((t) => [t.title, t.materialIds])));
+    }
+    expect(seen.size).toBeGreaterThan(5);
+  });
+  test('직전 추천과 같은 주제는 되도록 피함', () => {
+    const prev = [`${weak[0].typeTag} 유형 집중 복습`];
+    let repeated = 0;
+    for (let i = 0; i < 50; i++) {
+      const { topics } = ruleBasedRecommend({ weakTop: weak, subjects: subs, materials: mats, previousTitles: prev });
+      if (topics[0].title.includes(weak[0].typeTag)) repeated++;
+    }
+    expect(repeated).toBeLessThan(25); // 직전 1순위 유형이 다시 첫 주제로 나오는 비율이 크게 줄어듦
   });
   test('후보 자료는 최대 20건, 숨김·깨진 링크 제외', () => {
     const broken = mats.map((m, i) => (i === 0 ? { ...m, linkStatus: 'broken' } : m));

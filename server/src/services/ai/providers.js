@@ -1,4 +1,5 @@
 'use strict';
+const { shuffle, drawIdeas } = require('../../lib/random');
 
 async function postJson(url, headers, body, signal) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal });
@@ -71,18 +72,44 @@ const openai = {
   },
 };
 
+// 실제 AI 호출 없이 응답 형식을 흉내 낸다. 매번 같은 결과가 나오지 않도록
+// 취약 유형·복습 단원·진도 낮은 과목 중에서 가중치 무작위로 주제를 고르고 자료도 섞어서 붙인다.
 const mock = {
-  async generate({ user }) {
-    const payload = JSON.parse(user);
-    const cands = payload.candidates || [];
-    const weak = payload.state?.weakTypes || [];
-    const topics = [0, 1, 2].map((i) => ({
-      title: weak[i] ? `${weak[i].type} 유형 다시 잡기` : `${cands[i]?.subject || '핵심'} 개념 복습`,
-      reason: weak[i] ? `${weak[i].subject} 과목 '${weak[i].type}' 취약도가 ${weak[i].score}%입니다.` : '진도가 낮은 과목을 먼저 보강하세요.',
-      subjectId: cands[i]?.subjectId || null,
-      materialIds: cands.slice(i * 2, i * 2 + 2).map((c) => c.id),
-    }));
+  async generate({ user, rng = Math.random }) {
     if (process.env.AI_MOCK_FAIL === 'true') throw new Error('mock_failure');
+    const { state = {}, candidates = [] } = JSON.parse(user);
+    const subjects = state.subjects || [];
+    const ideas = [
+      ...(state.weakTypes || []).map((w, i) => ({
+        primary: true,
+        weight: 3 - i,
+        match: w.type,
+        titles: [`${w.type} 유형 다시 잡기`, `${w.type} 약점 보완하기`],
+        reason: `${w.subject} 과목 '${w.type}' 취약도가 ${w.score}%입니다.`,
+        subjectId: w.subjectId,
+        tag: w.type,
+      })),
+      ...(state.reviewUnits || []).map((label) => {
+        const s = subjects.find((x) => label.startsWith(`${x.name} · `));
+        const unit = s ? label.slice(s.name.length + 3) : label;
+        return { weight: 1.5, match: unit, titles: [`${unit} 복습하기`], reason: `'${label}' 단원을 복습 필요로 표시했습니다.`, subjectId: s?.id || null };
+      }),
+      ...subjects
+        .slice()
+        .sort((a, b) => a.progress - b.progress)
+        .slice(0, 3)
+        .map((s) => ({ weight: (100 - s.progress) / 50 + 0.5, match: s.name, titles: [`${s.name} 진도 보강`], reason: `${s.name} 과목 진도율이 ${Math.round(s.progress)}%로 낮은 편입니다.`, subjectId: s.id })),
+    ];
+    const shuffled = shuffle(candidates, rng);
+    const used = new Set();
+    const topics = drawIdeas(ideas, { n: 3, rng, previousTitles: state.previousTopics || [] }).map((idea) => {
+      const fit = (c) => !used.has(c.id) && (c.subjectId === idea.subjectId || (idea.tag && c.tags?.includes(idea.tag)));
+      const picked = shuffled.filter(fit).slice(0, 2);
+      // 맞는 과목 자료가 없으면 다른 과목 자료 대신 공통 자료(기출 CBT·공식 안내)만 붙인다.
+      if (!picked.length) picked.push(...shuffled.filter((c) => !used.has(c.id) && !c.subjectId).slice(0, 1));
+      picked.forEach((c) => used.add(c.id));
+      return { title: idea.title, reason: idea.reason, subjectId: idea.subjectId, materialIds: picked.map((c) => c.id) };
+    });
     return { text: JSON.stringify({ topics }), usage: { input: user.length / 2, output: 200 } };
   },
 };

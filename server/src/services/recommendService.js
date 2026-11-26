@@ -37,7 +37,8 @@ const SYSTEM_PROMPT = [
   '2) 문제를 새로 만들거나 정답·해설을 쓰지 않는다.',
   '3) 취약 유형 상위 항목과 진도가 낮은 과목, 복습 필요 단원을 우선 반영한다.',
   '4) title은 30자 이내, reason은 한국어 1~2문장 120자 이내로 학습 상태의 수치를 근거로 쓴다.',
-  '5) 다음 JSON 형식으로만 답한다: {"topics":[{"title":"","reason":"","subjectId":"","materialIds":[""]}]}',
+  '5) state.previousTopics는 직전에 추천한 주제다. 같은 주제를 되풀이하지 말고 가능하면 다른 취약 유형·단원·자료를 고른다.',
+  '6) 다음 JSON 형식으로만 답한다: {"topics":[{"title":"","reason":"","subjectId":"","materialIds":[""]}]}',
 ].join('\n');
 
 async function consumeQuota(uid, today) {
@@ -54,7 +55,13 @@ async function consumeQuota(uid, today) {
   });
 }
 
-function buildStatePayload(summary, candidates) {
+// 직전 추천의 주제 제목 — 같은 추천이 반복되지 않게 하는 데 쓴다.
+async function getPreviousTitles(uid) {
+  const snap = await userCol(uid, 'recommendations').orderBy('createdAt', 'desc').limit(1).get();
+  return (snap.docs[0]?.data().topics || []).map((t) => t.title).filter(Boolean);
+}
+
+function buildStatePayload(summary, candidates, previousTitles = []) {
   const reviewUnits = summary.subjects.flatMap((s) => s.units.filter((u) => u.needsReview || u.understanding === 1).map((u) => `${s.name} · ${u.name}`));
   return {
     state: {
@@ -65,6 +72,7 @@ function buildStatePayload(summary, candidates) {
       subjects: summary.subjects.map((s) => ({ id: s.id, name: s.name, progress: s.rate })),
       weakTypes: summary.weak.top3.map((w) => ({ subject: w.subjectName, subjectId: w.subjectId, type: w.typeTag, score: Math.round(w.score * 1000) / 10 })),
       reviewUnits: reviewUnits.slice(0, 5),
+      previousTopics: previousTitles,
     },
     candidates: candidates.map((m) => ({ id: m.id, title: m.title, subjectId: m.subjectId, subject: summary.subjects.find((s) => s.id === m.subjectId)?.name || '공통', type: m.type, stage: m.stage, tags: m.tags })),
   };
@@ -117,7 +125,7 @@ async function recommend(uid, today) {
   const summary = await getLearningSummary(uid, { today });
   if (!summary.profile) throw new HttpError(400, 'PROFILE_REQUIRED', '먼저 시험 정보와 학습 조건을 입력해 주세요.');
 
-  const materials = await getMaterials();
+  const [materials, previousTitles] = await Promise.all([getMaterials(), getPreviousTitles(uid)]);
   const candidates = selectCandidates({ materials, weakTop: summary.weak.top3, subjects: summary.subjects });
   const candidateIds = new Set(candidates.map((m) => m.id));
 
@@ -130,7 +138,7 @@ async function recommend(uid, today) {
   try {
     const { name, provider } = getProvider();
     providerName = name;
-    const out = await callAiWithDeadline(provider, { system: SYSTEM_PROMPT, user: JSON.stringify(buildStatePayload(summary, candidates)) });
+    const out = await callAiWithDeadline(provider, { system: SYSTEM_PROMPT, user: JSON.stringify(buildStatePayload(summary, candidates, previousTitles)) });
     usage = out.usage;
     const parsed = parseAiText(out.text);
     topics = parsed.topics.map((t) => ({
@@ -143,7 +151,7 @@ async function recommend(uid, today) {
   } catch (e) {
     engine = 'rule';
     fallbackReason = e.message === 'ai_timeout' ? 'timeout' : e instanceof SyntaxError || e.name === 'ZodError' ? 'parse_error' : e.message === 'no_valid_material' ? 'invalid_material' : 'error';
-    topics = ruleBasedRecommend({ weakTop: summary.weak.top3, subjects: summary.subjects, materials }).topics;
+    topics = ruleBasedRecommend({ weakTop: summary.weak.top3, subjects: summary.subjects, materials, previousTitles }).topics;
   }
   log('ai.recommend', { user: hashUid(uid), provider: providerName, ms: Date.now() - started, engine, fallbackReason, tokensIn: usage?.input, tokensOut: usage?.output });
 
