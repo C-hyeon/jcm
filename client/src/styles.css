@@ -1948,3 +1948,36 @@ input[type='radio'] {
     scroll-behavior: auto !important;
   }
 }
+
+/* 알고리즘 배정 근거 · 진도율/성취도 산정 기준 */
+.task-reason {
+  margin: 0;
+  font-size: 0.82rem;
+}
+.acc-item.basis > summary {
+  grid-template-columns: 1fr auto;
+}
+.basis-body {
+  display: grid;
+  gap: 10px;
+  padding: 0 0 14px;
+  margin: 0;
+}
+.basis-formula {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  color: var(--ink-2);
+}
+.basis-dl dt {
+  font-weight: 700;
+}
+.basis-dl dd {
+  margin: 0 0 6px;
+  color: var(--ink-2);
+}
+.achv {
+  margin: 0 0 8px;
+  color: var(--ink-2);
+}

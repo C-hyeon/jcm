@@ -8,6 +8,23 @@ import { EmptyState, ErrorBox, Loading, Notice, PageHeader, ProgressBar } from '
 
 const STEPS = [0, 25, 50, 75, 100];
 
+// 성취도 근거: 점수 하나로 합치지 않고 출처별로 보여 준다
+function AchievementLine({ a }) {
+  const parts = [];
+  parts.push(a.levelTest ? `레벨테스트 ${a.levelTest.correct}/${a.levelTest.total} 정답` : '레벨테스트 기록 없음');
+  parts.push(
+    a.understandingCount
+      ? `이해도 기록 ${a.understandingCount}단원(잘 이해 ${a.understanding[3]} · 보통 ${a.understanding[2]} · 어려움 ${a.understanding[1]})`
+      : '이해도 기록 없음',
+  );
+  parts.push(`오답 비중 ${a.weakShare}%`);
+  return (
+    <p className="achv small">
+      <strong>성취도 근거</strong> · {parts.join(' · ')}
+    </p>
+  );
+}
+
 export default function Progress() {
   const q = useApi(() => api('/api/progress'), []);
   const [busyUnit, setBusyUnit] = useState(null);
@@ -120,6 +137,24 @@ export default function Progress() {
           <span className="stat-val">{d.expected == null ? '-' : pct(d.expected)}</span>
         </div>
       </div>
+      {d.basis && (
+        <details className="acc-item basis">
+          <summary>
+            <span className="acc-title">진도율과 성취도는 어떻게 계산하나요?</span>
+          </summary>
+          <dl className="basis-body basis-dl small">
+            <dt>진도율 (얼마나 다뤘나)</dt>
+            <dd>{d.basis.progress}</dd>
+            <dt>실제 학습 시간</dt>
+            <dd>
+              {d.basis.actualTime}
+              {d.pace?.count ? ` 현재 계수 ${d.pace.factor.toFixed(2)} (완료 기록 ${d.pace.count}건).` : ''}
+            </dd>
+            <dt>성취도 (얼마나 알고 있나)</dt>
+            <dd>{d.basis.achievement}</dd>
+          </dl>
+        </details>
+      )}
       {d.suggestRegenerate && (
         <Notice tone="warn">
           스케줄과 실제 진도 차이가 {Math.abs(d.gap).toFixed(1)}%p입니다. 현재 진도에 맞춰 스케줄을 다시 만들까요?{' '}
@@ -151,6 +186,7 @@ export default function Progress() {
               </span>
               <ProgressBar value={s.rate} label={`${s.name} 진도율`} />
             </summary>
+            {s.achievement && <AchievementLine a={s.achievement} />}
             <ul className="unit-list">
               {s.units.map((u) => (
                 <li key={u.id} className="unit" aria-busy={busyUnit === u.id}>

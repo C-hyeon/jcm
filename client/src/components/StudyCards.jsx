@@ -118,6 +118,11 @@ export function TaskCard({ task, onChange, onRequireLogin, readOnly = false }) {
         </span>
       </header>
       <h3 className="task-title">{task.title}</h3>
+      {task.reason && (
+        <p className="task-reason muted" title="학습 우선순위 알고리즘이 이 과제를 배정한 근거예요(AI 추천 아님).">
+          배정 근거 · {task.reason}
+        </p>
+      )}
 
       {task.checklist?.length > 0 && (
         <ul className="checklist">

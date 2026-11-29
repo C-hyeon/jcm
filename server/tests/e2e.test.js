@@ -123,6 +123,29 @@ describe('시나리오: 수험생 A', () => {
     expect(weak.body.nextReview.some((n) => n.unitId === t.unitId)).toBe(true);
   });
 
+  test('오늘 할 일은 과목 우선순위 순이고 배정 근거가 함께 온다', async () => {
+    const study = todayTasks.filter((x) => x.type === 'study');
+    expect(study[0].reason).toMatch(/우선순위 \d+\/\d+ · 과목 진도/);
+    const ranks = study.map((x) => x.priorityRank);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+  });
+
+  test('실제 학습 시간 기록 → 개인 학습 속도 집계, 완료 취소 시 되돌림', async () => {
+    const t = todayTasks.find((x) => x.type === 'study');
+    const pace = () => fake._store.get('users/alice/meta/pace');
+    expect(pace()).toEqual({ count: 1, plannedMinutes: t.minutes, actualMinutes: 50 });
+    // 진도율은 실제 시간이 아니라 계획 분량 완료 기준
+    const prog = await request(app).get('/api/progress').set('Authorization', A);
+    expect(prog.body.basis.progress).toMatch('학습 완료 기록');
+    expect(prog.body.pace).toEqual({ factor: expect.any(Number), raw: Math.round((50 / t.minutes) * 100) / 100, count: 1 });
+    expect(prog.body.subjects[0].achievement).toEqual(expect.objectContaining({ understanding: expect.any(Object), understandingCount: expect.any(Number), weakShare: expect.any(Number) }));
+
+    await request(app).patch(`/api/tasks/${t.id}`).set('Authorization', A).send({ done: false }).expect(200);
+    expect(pace()).toEqual({ count: 0, plannedMinutes: 0, actualMinutes: 0 });
+    await request(app).patch(`/api/tasks/${t.id}`).set('Authorization', A).send({ done: true }).expect(200);
+    expect(pace()).toEqual({ count: 1, plannedMinutes: t.minutes, actualMinutes: 50 });
+  });
+
   test('오답 기록 CRUD + 취약 유형 상위 3개', async () => {
     const notes = [
       ['w3', 'SQL'], ['w3', 'SQL'], ['w3', 'SQL'], ['w4', '코드 실행 결과'], ['w4', '코드 실행 결과'], ['w1', 'UML'],

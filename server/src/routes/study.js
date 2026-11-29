@@ -4,7 +4,7 @@ const express = require('express');
 const { db, FieldValue } = require('../config/firebase');
 const { ah, HttpError } = require('../lib/httpError');
 const { validate } = require('../middleware/common');
-const { userRef, userCol } = require('../lib/refs');
+const { userRef, userCol, metaRef } = require('../lib/refs');
 const { StudyProfileSchema, TaskPatchSchema, LevelTestSubmitSchema, z } = require('../lib/schemas');
 const { getExams, getSubjects, getMaterialMap, materialCard } = require('../services/masters');
 const { generatePlan, claimRedistribution, redistributeOverdue, nextStudyDate, isStudyDay, examTooSoon } = require('../services/planService');
@@ -133,6 +133,8 @@ function taskView(id, t, matMap) {
     unitName: t.unitName,
     title: t.title,
     minutes: t.minutes,
+    priorityRank: t.priorityRank ?? null,
+    reason: t.reason ?? null,
     checklist: t.checklist || [],
     done: !!t.done,
     actualMinutes: t.actualMinutes ?? null,
@@ -186,7 +188,10 @@ router.get(
       userCol(uid, 'tasks').where('planId', '==', user.activePlanId).where('date', '==', today).get(),
       getMaterialMap(),
     ]);
-    const tasks = snap.docs.map((d) => taskView(d.id, d.data(), matMap)).sort((a, b) => (a.type === b.type ? 0 : a.type === 'study' ? -1 : 1));
+    // 학습 과제 먼저, 같은 종류 안에서는 과목 우선순위(진도가 낮고 취약한 과목) 순
+    const tasks = snap.docs
+      .map((d) => taskView(d.id, d.data(), matMap))
+      .sort((a, b) => (a.type === b.type ? 0 : a.type === 'study' ? -1 : 1) || (a.priorityRank ?? 99) - (b.priorityRank ?? 99));
     res.json({
       today,
       exam,
@@ -199,6 +204,12 @@ router.get(
     });
   }),
 );
+
+// 개인 학습 속도 계수 집계에 들어가는 몫: 완료했고 실제 시간을 기록한 학습 과제만
+function paceContribution(t) {
+  if (t.type !== 'study' || !t.done || typeof t.actualMinutes !== 'number' || !(t.minutes > 0)) return { count: 0, plannedMinutes: 0, actualMinutes: 0 };
+  return { count: 1, plannedMinutes: t.minutes, actualMinutes: t.actualMinutes };
+}
 
 // 완료 체크 + 학습 기록
 router.patch(
@@ -242,6 +253,19 @@ router.patch(
       }
 
       tx.update(taskRef, { ...update, updatedAt: FieldValue.serverTimestamp() });
+      const before = paceContribution(t);
+      const after = paceContribution({ ...t, ...update });
+      if (before.count !== after.count || before.plannedMinutes !== after.plannedMinutes || before.actualMinutes !== after.actualMinutes) {
+        tx.set(
+          metaRef(uid, 'pace'),
+          {
+            count: FieldValue.increment(after.count - before.count),
+            plannedMinutes: FieldValue.increment(after.plannedMinutes - before.plannedMinutes),
+            actualMinutes: FieldValue.increment(after.actualMinutes - before.actualMinutes),
+          },
+          { merge: true },
+        );
+      }
       if (progressUpdate) {
         tx.set(progRef, { ...progressUpdate, subjectId: t.subjectId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       }

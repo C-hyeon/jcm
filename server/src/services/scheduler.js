@@ -11,6 +11,19 @@ const MIN_PREP_DAYS = 30; // 시험일 입력 시 최소 준비 기간(일)
 const HOUR_STEP_MIN = 30; // 하루 학습 시간 입력 단위(분)
 const MAX_DAILY_MIN = 12 * 60; // 하루 학습 시간 상한(분)
 
+// 과목 교차 배치 (docs/학습량-산정-근거.md 3장)
+// 하루를 SESSION_MIN(50분) 안팎의 블록으로 나눠 블록마다 다른 과목을 배정한다. 하루 2시간 → 2과목, 3시간 → 3과목
+const SESSION_MIN = 50;
+const MAX_SUBJECTS_PER_DAY = 3;
+
+// 개인 학습 속도 보정 (docs/학습량-산정-근거.md 4장)
+// 속도 계수 = 완료 과제의 실제 학습 시간 합 ÷ 계획 시간 합. 기록이 적을 때 흔들리지 않도록
+// 가상 표본 PACE_PRIOR_TASKS건(계수 1.0)을 섞어 수축하고, 0.7~1.5 범위로 제한한다.
+const PACE_PRIOR_TASKS = 10;
+const PACE_MIN = 0.7;
+const PACE_MAX = 1.5;
+const CONFIDENCE_LABEL = { 1: '낮음', 2: '보통', 3: '높음' };
+
 // 현재 학습 단계별 배분 방식
 // - reviewRatio: 학습일 중 마지막 총정리·기출 회독 기간 비율
 // - studyFactor: 단원별 필요 학습량 배율 (입문은 처음 보는 내용이라 더, 문제 풀이·총정리는 개념을 이미 봤으므로 덜)
@@ -29,7 +42,7 @@ const STAGE_PLAN = {
     reviewRatio: REVIEW_RATIO,
     studyFactor: 1,
     corePriority: false,
-    note: '단원별 개념 학습을 순서대로 배치하고',
+    note: '과목 안에서는 단원 순서대로 개념 학습을 배치하고',
     checklist: (t) => [`${t.unitName} 핵심 개념 정리`],
   },
   practice: {
@@ -67,6 +80,18 @@ function roundUpHours(minutes) {
 const sum = (arr, f = (x) => x) => arr.reduce((acc, x) => acc + f(x), 0);
 const floorStep = (v) => Math.floor(v / STEP) * STEP;
 const round1 = (v) => Math.round(v * 10) / 10;
+const round2 = (v) => Math.round(v * 100) / 100;
+
+// 개인 학습 속도 계수. stats = { count, plannedMinutes, actualMinutes } (완료한 학습 과제 누적)
+function paceFactor(stats) {
+  const n = Math.max(0, stats?.count || 0);
+  const planned = stats?.plannedMinutes || 0;
+  const actual = stats?.actualMinutes || 0;
+  if (!n || planned <= 0 || actual <= 0) return { factor: 1, raw: null, count: 0 };
+  const raw = actual / planned;
+  const shrunk = (n * raw + PACE_PRIOR_TASKS) / (n + PACE_PRIOR_TASKS);
+  return { factor: round2(Math.min(PACE_MAX, Math.max(PACE_MIN, shrunk))), raw: round2(raw), count: n };
+}
 
 function listStudyDates(from, examDate, studyDays) {
   const days = new Set(studyDays);
@@ -89,8 +114,9 @@ function effectiveRate(unit, ctx) {
 }
 
 // 단원별 필요 학습량(분)
+// need = 표준 학습 시간 × (1 − 진도율) × 취약 가중치 w × 학습 단계 배율 × 개인 학습 속도 계수
 function computeNeeds(subjects, ctx) {
-  const factor = stagePlan(ctx.stage).studyFactor;
+  const factor = stagePlan(ctx.stage).studyFactor * (typeof ctx.pace === 'number' && ctx.pace > 0 ? ctx.pace : 1);
   const needs = [];
   subjects.forEach((s, si) => {
     const w = subjectWeight(ctx.subjectConfidence?.[s.id], ctx.weakShareBySubject?.[s.id]);
@@ -112,6 +138,31 @@ function computeNeeds(subjects, ctx) {
     });
   });
   return needs;
+}
+
+// 과목 우선순위: P = (1 − 과목 진도율) × 취약 가중치 w
+// - 진도율은 단원 표준 시간 가중 평균(진도 화면과 같은 값)이라 과목 크기와 무관한 "부족 정도"를 나타낸다.
+// - 배분량(분)은 need에 비례하고, P는 같은 날 어느 과목을 먼저 배치할지와 동률 처리에만 쓴다.
+function subjectPriorities(subjects, ctx) {
+  const rows = subjects.map((s, si) => {
+    const total = sum(s.units, (u) => u.standardHours);
+    const rate = total ? sum(s.units, (u) => u.standardHours * effectiveRate({ ...u, subjectId: s.id }, ctx)) / total : 0;
+    const confidence = ctx.subjectConfidence?.[s.id] ?? null;
+    const weakShare = ctx.weakShareBySubject?.[s.id] || 0;
+    const w = subjectWeight(confidence, weakShare);
+    return { subjectId: s.id, subjectName: s.name, order: si, rate: round1(rate), confidence, weakShare, w: round2(w), priority: round2((1 - rate / 100) * w) };
+  });
+  rows
+    .slice()
+    .sort((a, b) => b.priority - a.priority || a.rate - b.rate || a.order - b.order)
+    .forEach((r, i) => (r.rank = i + 1));
+  return rows;
+}
+
+function priorityReason(p, count) {
+  const parts = [`우선순위 ${p.rank}/${count}`, `과목 진도 ${p.rate}%`, `자신감 ${CONFIDENCE_LABEL[p.confidence] || '미입력'}`];
+  if (p.weakShare > 0) parts.push(`오답 비중 ${Math.round(p.weakShare * 100)}%`);
+  return parts.join(' · ');
 }
 
 function allocate(needs, T, { corePriority = false } = {}) {
@@ -147,44 +198,96 @@ function allocate(needs, T, { corePriority = false } = {}) {
   return { minutes, ratio, level, required: N };
 }
 
-function packStudy(queue, dates, capacity, even = true) {
+// 하루에 배정할 과목 블록 수 (하루 2시간 → 2과목)
+function subjectSlots(capacity) {
+  return Math.max(1, Math.min(MAX_SUBJECTS_PER_DAY, Math.round(capacity / SESSION_MIN)));
+}
+
+// 과목 교차 배치 — 최저 진도 우선(max-min fairness, water-filling)
+// queue는 과목 안에서 단원 순서대로 정렬돼 있다. 하루를 블록으로 나눠 블록마다
+//  ① 단계(phase)가 가장 앞선 과목 중 ② 오늘 아직 배정하지 않은 과목 중
+//  ③ 동적 우선순위 P' = (1 − 예상 진도율) × w 가 가장 큰 과목을 고른다. 동률이면 처음 우선순위(rank) 순.
+//     예상 진도율 = 현재 과목 진도율 + (100 − 현재 진도율) × (지금까지 배정한 시간 ÷ 과목 배분 시간)
+// 진도가 가장 낮은(취약한) 과목부터 끌어올리고, 다른 과목과 수준이 비슷해지면 함께 번갈아 진행한다.
+// 모든 과목의 예상 진도율이 학습 기간 끝에 함께 100%(배분량 소진)에 도달한다. 과목 안의 단원 순서는 바꾸지 않는다.
+function packInterleaved(queue, dates, capacity, { even = true, infoOf = () => null } = {}) {
+  const groups = new Map();
+  queue.forEach((q) => {
+    if (!groups.has(q.subjectId)) groups.set(q.subjectId, { id: q.subjectId, items: [], idx: 0, total: 0, scheduled: 0 });
+    const g = groups.get(q.subjectId);
+    g.items.push({ ...q });
+    g.total += q.minutes;
+  });
+  const list = [...groups.values()];
+  const head = (g) => g.items[g.idx];
+  const share = (g) => (g.total ? g.scheduled / g.total : 1);
+  const info = (g) => infoOf(g.id) || { rate: 0, w: 1, rank: 0 };
+  const dynPriority = (g) => {
+    const { rate, w } = info(g);
+    const projected = rate + (100 - rate) * share(g);
+    return (1 - projected / 100) * w;
+  };
+  const slots = subjectSlots(capacity);
   const tasks = [];
-  const items = queue.map((q) => ({ ...q }));
-  let qi = 0;
-  let totalLeft = sum(items, (x) => x.minutes);
-  for (let i = 0; i < dates.length && qi < items.length; i++) {
+  let totalLeft = sum(list, (g) => g.total);
+
+  for (let i = 0; i < dates.length && totalLeft > 0; i++) {
     const daysLeft = dates.length - i;
-    const target = even
-      ? Math.min(capacity, Math.max(MIN_CHUNK, Math.ceil(totalLeft / daysLeft / STEP) * STEP))
-      : capacity;
+    const target = even ? Math.min(capacity, Math.max(MIN_CHUNK, Math.ceil(totalLeft / daysLeft / STEP) * STEP)) : capacity;
+    const block = Math.max(MIN_CHUNK, Math.ceil(target / slots / STEP) * STEP);
+    const usedToday = new Set();
     let used = 0;
-    while (qi < items.length) {
-      const item = items[qi];
+    while (used < target) {
       const avail = target - used;
-      if (avail <= 0) break;
-      if (avail < MIN_CHUNK && item.minutes > avail) break;
-      let take = Math.min(item.minutes, avail);
-      const rest = item.minutes - take;
-      // 10분 미만 자투리가 남으면 하루 가용 시간 안에서 한 번에 끝낸다
-      if (rest > 0 && rest < MIN_CHUNK && used + item.minutes <= capacity) take = item.minutes;
-      tasks.push({
-        type: 'study',
-        date: dates[i],
-        unitId: item.unitId,
-        subjectId: item.subjectId,
-        unitName: item.unitName,
-        subjectName: item.subjectName,
-        tags: item.tags,
-        baseRate: item.rate,
-        minutes: take,
-      });
-      used += take;
-      item.minutes -= take;
-      totalLeft -= take;
-      if (item.minutes <= 0) qi++;
+      const active = list.filter((g) => head(g));
+      if (!active.length) break;
+      const minPhase = Math.min(...active.map((g) => head(g).phase || 0));
+      let cands = active.filter((g) => (head(g).phase || 0) === minPhase);
+      const fresh = cands.filter((g) => !usedToday.has(g.id));
+      if (fresh.length) cands = fresh;
+      // 자투리 시간(10분 미만)에 들어갈 수 없는 과목은 제외
+      cands = cands.filter((g) => avail >= MIN_CHUNK || head(g).minutes <= avail);
+      if (!cands.length) break;
+      cands.sort((a, b) => dynPriority(b) - dynPriority(a) || info(a).rank - info(b).rank);
+      const g = cands[0];
+      let budget = fresh.length ? Math.min(avail, block) : avail;
+      let took = 0;
+      while (budget > 0 && head(g)) {
+        const item = head(g);
+        if (budget < MIN_CHUNK && item.minutes > budget) break;
+        let take = Math.min(item.minutes, budget);
+        const rest = item.minutes - take;
+        // 10분 미만 자투리가 남으면 하루 가용 시간 안에서 한 번에 끝낸다
+        if (rest > 0 && rest < MIN_CHUNK && used + item.minutes <= capacity) take = item.minutes;
+        tasks.push({
+          type: 'study',
+          date: dates[i],
+          unitId: item.unitId,
+          subjectId: item.subjectId,
+          unitName: item.unitName,
+          subjectName: item.subjectName,
+          tags: item.tags,
+          baseRate: item.rate,
+          minutes: take,
+        });
+        used += take;
+        budget -= take;
+        took += take;
+        item.minutes -= take;
+        g.scheduled += take;
+        totalLeft -= take;
+        if (item.minutes <= 0) g.idx++;
+        // 단계가 바뀌는 단원(총정리 단계의 핵심 → 일반)은 다음 블록에서 다시 고른다
+        if (head(g) && (head(g).phase || 0) !== minPhase) break;
+      }
+      usedToday.add(g.id);
+      if (!took) break;
     }
   }
-  return { tasks, leftover: items.slice(qi).filter((x) => x.minutes > 0) };
+  const leftover = queue
+    .map((q) => groups.get(q.subjectId).items.find((x) => x.unitId === q.unitId))
+    .filter((x) => x && x.minutes > 0);
+  return { tasks, leftover };
 }
 
 function finalizeStudyTasks(tasks) {
@@ -287,18 +390,23 @@ function buildPlan(input) {
     });
   }
 
+  // 과목 우선순위 — 진도가 낮고 취약한 과목을 먼저, 모든 과목을 배분 시간에 비례해 교차 배치
+  const priorities = subjectPriorities(subjects, { ...input, stage });
+  const prioBy = new Map(priorities.map((p) => [p.subjectId, p]));
+  const rankOf = (id) => prioBy.get(id)?.rank ?? 99;
+  const infoOf = (id) => prioBy.get(id) || null;
   const queue = needs
     .slice()
-    // 총정리 단계는 핵심 단원부터 회독하도록 앞으로 배치
+    // 과목 안에서는 단원 순서(선수 학습 순서)를 지키고, 총정리 단계는 핵심 단원을 먼저(phase 0) 회독한다
     .sort((a, b) => (sp.corePriority ? Number(b.core) - Number(a.core) : 0) || a.order - b.order)
-    .map((n) => ({ ...n, minutes: minutes.get(n.unitId) || 0 }))
+    .map((n) => ({ ...n, phase: sp.corePriority && !n.core ? 1 : 0, minutes: minutes.get(n.unitId) || 0 }))
     .filter((q) => q.minutes > 0);
 
-  const main = packStudy(queue, learnDates, capacity, true);
+  const main = packInterleaved(queue, learnDates, capacity, { even: true, infoOf });
   let spillTasks = [];
   let unscheduled = [];
   if (main.leftover.length) {
-    const spill = packStudy(main.leftover, reviewDates, capacity, false);
+    const spill = packInterleaved(main.leftover, reviewDates, capacity, { even: false, infoOf });
     spillTasks = spill.tasks;
     unscheduled = spill.leftover;
   }
@@ -314,8 +422,37 @@ function buildPlan(input) {
   [...main.tasks, ...spillTasks].forEach((t) => {
     usedByDate[t.date] = (usedByDate[t.date] || 0) + t.minutes;
   });
-  const studyTasks = finalizeStudyTasks([...main.tasks, ...spillTasks]);
-  const reviewTasks = buildReviewTasks(reviewDates, subjects, capacity, usedByDate);
+  const studyTasks = finalizeStudyTasks([...main.tasks, ...spillTasks]).map((t) => {
+    const p = prioBy.get(t.subjectId);
+    return { ...t, priorityRank: p?.rank ?? null, reason: p ? priorityReason(p, priorities.length) : null };
+  });
+  // 총정리 회독도 우선순위가 높은 과목부터 돌아가며 배정
+  const byRank = subjects.slice().sort((a, b) => rankOf(a.id) - rankOf(b.id));
+  const reviewTasks = buildReviewTasks(reviewDates, byRank, capacity, usedByDate);
+
+  // 과목별 배분 근거 (스케줄 화면 표)
+  const plannedBy = {};
+  studyTasks.forEach((t) => (plannedBy[t.subjectId] = (plannedBy[t.subjectId] || 0) + t.minutes));
+  const needBy = {};
+  needs.forEach((n) => (needBy[n.subjectId] = (needBy[n.subjectId] || 0) + n.need));
+  const plannedTotal = sum(Object.values(plannedBy));
+  const subjectStats = priorities
+    .slice()
+    .sort((a, b) => a.rank - b.rank)
+    .map(({ order: _o, weakShare, ...p }) => ({
+      ...p,
+      weakShare: round1(weakShare * 100),
+      needMinutes: Math.round(needBy[p.subjectId] || 0),
+      plannedMinutes: plannedBy[p.subjectId] || 0,
+      sharePct: plannedTotal ? round1(((plannedBy[p.subjectId] || 0) / plannedTotal) * 100) : 0,
+    }));
+  if (needs.length) {
+    const top = subjectStats.filter((p) => p.needMinutes > 0).slice(0, 3).map((p) => `${p.rank}) ${p.subjectName}(진도 ${p.rate}%)`);
+    warnings.splice(warnings[0]?.code === 'STAGE_APPLIED' ? 1 : 0, 0, {
+      code: 'PRIORITY_APPLIED',
+      message: `진도율·자신감·오답 비중으로 과목 우선순위를 정했습니다: ${top.join(', ')}. 진도가 가장 낮은 과목부터 끌어올리고 수준이 비슷해지면 하루 ${subjectSlots(capacity)}과목 이내로 번갈아 배치합니다. 과목별 총 시간은 남은 학습량에 비례합니다.`,
+    });
+  }
 
   const tasks = [...studyTasks, ...reviewTasks]
     .sort((a, b) => a.date.localeCompare(b.date) || (a.type === b.type ? 0 : a.type === 'study' ? -1 : 1))
@@ -336,6 +473,8 @@ function buildPlan(input) {
       studyDayCount: dates.length,
       reviewDayCount: reviewCount,
       totalHours: round1(sum(tasks, (t) => t.minutes) / 60),
+      pace: typeof input.pace === 'number' ? input.pace : 1,
+      subjects: subjectStats,
     },
   };
 }
@@ -419,7 +558,7 @@ function estimateLoad(input) {
   };
 }
 
-function redistribute({ overdue, today, studyDates, reviewStartDate, capacity, usage = {}, reviewTasksByDate = {} }) {
+function redistribute({ overdue, today, studyDates, reviewStartDate, capacity, usage = {}, reviewTasksByDate = {}, rankOf = () => null }) {
   const use = { ...usage };
   const future = studyDates.filter((d) => d >= today);
   const learn = future.filter((d) => !reviewStartDate || d < reviewStartDate);
@@ -430,7 +569,9 @@ function redistribute({ overdue, today, studyDates, reviewStartDate, capacity, u
   const unplaced = [];
   let lostMinutes = 0;
 
-  const sorted = overdue.slice().sort((a, b) => a.date.localeCompare(b.date));
+  // 밀린 과제는 우선순위가 높은 과목부터 빈 시간을 차지한다(같으면 원래 날짜 순)
+  const rank = (t) => rankOf(t) ?? 99;
+  const sorted = overdue.slice().sort((a, b) => rank(a) - rank(b) || a.date.localeCompare(b.date));
   for (const task of sorted) {
     let left = task.minutes;
     const parts = [];
@@ -494,7 +635,12 @@ module.exports = {
   subjectWeight,
   computeNeeds,
   allocate,
-  packStudy,
+  packInterleaved,
+  subjectSlots,
+  subjectPriorities,
+  paceFactor,
+  PACE_PRIOR_TASKS,
+  SESSION_MIN,
   buildPlan,
   redistribute,
   checklistFor,

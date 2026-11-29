@@ -4,7 +4,7 @@ const { db, FieldValue } = require('../config/firebase');
 const { userRef, userCol, metaRef, commitInChunks } = require('../lib/refs');
 const { HttpError } = require('../lib/httpError');
 const { getSubjects, getMaterials } = require('./masters');
-const { buildPlan, estimateLoad, redistribute, listStudyDates, floorStep, MIN_CHUNK, MIN_PREP_DAYS } = require('./scheduler');
+const { buildPlan, estimateLoad, redistribute, listStudyDates, floorStep, paceFactor, MIN_CHUNK, MIN_PREP_DAYS } = require('./scheduler');
 const { scoresFromStats } = require('./weakness');
 const { pickForTask } = require('./materialLogic');
 const { subjectRate } = require('./progressCalc');
@@ -23,6 +23,8 @@ function taskRecord(t, planId, materials, stage) {
     minutes: t.minutes,
     unitPlanMinutes: t.unitPlanMinutes ?? null,
     baseRate: t.baseRate ?? null,
+    priorityRank: t.priorityRank ?? null,
+    reason: t.reason ?? null,
     checklist: t.checklist,
     materialIds: pickForTask(t, materials, stage),
     done: false,
@@ -48,16 +50,16 @@ function examTooSoon(dday) {
   );
 }
 
-// 회원의 단원별 진도와 오답 취약 비중 (스케줄 생성·하루 필요 시간 추천에서 같이 사용)
+// 회원의 단원별 진도·오답 취약 비중·개인 학습 속도 계수 (스케줄 생성·하루 필요 시간 추천에서 같이 사용)
 async function loadLearningState(uid, today) {
-  if (!uid) return { unitRates: {}, weakShareBySubject: {} };
-  const [progSnap, statsSnap] = await Promise.all([userCol(uid, 'progress').get(), metaRef(uid, 'wrongStats').get()]);
+  if (!uid) return { unitRates: {}, weakShareBySubject: {}, pace: paceFactor(null) };
+  const [progSnap, statsSnap, paceSnap] = await Promise.all([userCol(uid, 'progress').get(), metaRef(uid, 'wrongStats').get(), metaRef(uid, 'pace').get()]);
   const unitRates = {};
   progSnap.forEach((d) => {
     if (typeof d.data().rate === 'number') unitRates[d.id] = d.data().rate;
   });
   const weak = scoresFromStats(statsSnap.exists ? statsSnap.data().tags : {}, today);
-  return { unitRates, weakShareBySubject: weak.bySubject };
+  return { unitRates, weakShareBySubject: weak.bySubject, pace: paceFactor(paceSnap.exists ? paceSnap.data() : null) };
 }
 
 // 남은 학습량과 학습일 수로 하루 필요 시간 계산 (비회원은 입력한 과목별 진도만 사용)
@@ -75,10 +77,11 @@ async function estimateForProfile({ uid, profile, today }) {
     subjectProgress: profile.subjectProgress,
     subjectConfidence: profile.subjectConfidence,
     weakShareBySubject: state.weakShareBySubject,
+    pace: state.pace.factor,
   });
 }
 
-async function computePlan({ profile, today, unitRates = {}, weakShareBySubject = {} }) {
+async function computePlan({ profile, today, unitRates = {}, weakShareBySubject = {}, pace = null }) {
   const [subjects, materials] = await Promise.all([getSubjects(profile.examType), getMaterials()]);
   if (!subjects.length) throw new HttpError(500, 'MASTER_MISSING', '과목 마스터 데이터가 없습니다. 관리자에게 문의해 주세요.');
   const result = buildPlan({
@@ -92,7 +95,9 @@ async function computePlan({ profile, today, unitRates = {}, weakShareBySubject 
     subjectConfidence: profile.subjectConfidence,
     stage: profile.stage,
     weakShareBySubject,
+    pace: pace?.factor ?? 1,
   });
+  if (!result.error) result.stats.paceDetail = pace || paceFactor(null);
   if (result.error) {
     throw new HttpError(400, 'NO_STUDY_DAYS', '시험일 전까지 선택한 학습 요일이 없습니다. 학습 요일을 다시 선택해 주세요.');
   }
@@ -111,8 +116,8 @@ async function generatePlan(uid, { today, confirmOverwrite = false }) {
     throw new HttpError(409, 'PLAN_EXISTS', '이미 만든 스케줄이 있습니다. 오늘 이후 일정을 새로 만들까요? (완료한 과제는 유지됩니다)');
   }
 
-  const { unitRates, weakShareBySubject } = await loadLearningState(uid, today);
-  const { result, materials, baseOverallRate } = await computePlan({ profile, today, unitRates, weakShareBySubject });
+  const { unitRates, weakShareBySubject, pace } = await loadLearningState(uid, today);
+  const { result, materials, baseOverallRate } = await computePlan({ profile, today, unitRates, weakShareBySubject, pace });
 
   const ops = [];
   if (user.activePlanId) {
@@ -198,6 +203,7 @@ async function redistributeOverdue(uid, planId, plan, today) {
     capacity: plan.capacityMinutes,
     usage,
     reviewTasksByDate,
+    rankOf: (t) => t.priorityRank ?? null,
   });
 
   const byId = new Map(study.map((t) => [t.id, t]));

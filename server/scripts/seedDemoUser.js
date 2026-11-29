@@ -2,7 +2,7 @@
 // 데모 계정 1개 생성: 웹에서 모든 화면(오늘 할 일·재배분·스케줄·진도·오답·취약도·대시보드·레벨테스트)을 확인하기 위한 데이터
 //
 // 시나리오: 필기 준비 3주째인 직장인 수험생
-//  - 3주 전 가입 → 레벨테스트 중급(20문항 중 11문항, 정답률 55%) → 개념 학습 단계, 평일 하루 2시간으로 계획 생성
+//  - 3주 전 가입 → 레벨테스트 중급(20문항 중 11문항, 정답률 55%) → 개념 학습 단계, 주말 포함 매일 2시간으로 계획 생성
 //  - 지난 3주 학습 과제 중 약 80% 완료(실제 시간·이해도 기록), 나머지는 미완료 → 첫 접속 시 자동 재배분
 //  - 데이터베이스(정규화·SQL)·보안 쪽 오답이 많아 취약 유형으로 잡힘
 //
@@ -88,7 +88,7 @@ async function seedDemo({ today = todayKST() } = {}) {
     examId: EXAM_ID,
     examDate: exam.examDate,
     dailyHours: 2,
-    studyDays: [1, 2, 3, 4, 5],
+    studyDays: [0, 1, 2, 3, 4, 5, 6], // 주말에도 오늘 할 일이 보이도록 매일 학습
     stage: result.recommendedStage,
     subjectProgress: { w1: 40, w2: 20, w3: 10, w4: 30, w5: 0 },
     subjectConfidence: Object.fromEntries(['w1', 'w2', 'w3', 'w4', 'w5'].map((s) => [s, result.subjectConfidence[s]])),
@@ -133,16 +133,21 @@ async function seedDemo({ today = todayKST() } = {}) {
     .filter((t) => t.type === 'study')
     .sort((a, b) => a.date.localeCompare(b.date));
   const progress = {};
+  const pace = { count: 0, plannedMinutes: 0, actualMinutes: 0 };
   const writes = db().batch();
   let doneCount = 0;
   past.forEach((t, i) => {
     if (i % 5 === 3) return; // 미완료
     const understanding = i % 7 === 0 ? 1 : i % 2 ? 2 : 3;
     const needsReview = understanding === 1;
+    const actualMinutes = Math.max(10, t.minutes + ((i % 3) - 1) * 10);
+    pace.count++;
+    pace.plannedMinutes += t.minutes;
+    pace.actualMinutes += actualMinutes;
     writes.update(t.ref, {
       done: true,
       doneAt: t.date,
-      actualMinutes: Math.max(10, t.minutes + ((i % 3) - 1) * 10),
+      actualMinutes,
       understanding,
       needsReview,
       checklist: (t.checklist || []).map((c) => ({ ...c, done: true })),
@@ -157,6 +162,8 @@ async function seedDemo({ today = todayKST() } = {}) {
     doneCount++;
   });
   Object.entries(progress).forEach(([unitId, p]) => writes.set(userRef.collection('progress').doc(unitId), { ...p, updatedAt: FieldValue.serverTimestamp() }));
+  // 개인 학습 속도 계수 집계 (PATCH /api/tasks/:id 와 같은 형식)
+  writes.set(userRef.collection('meta').doc('pace'), pace);
   await writes.commit();
 
   return { uid: user.uid, start, examDate: profile.examDate, level: result, taskCount: plan.taskCount, pastStudy: past.length, doneCount, units: Object.keys(progress).length, notes: notes.length };

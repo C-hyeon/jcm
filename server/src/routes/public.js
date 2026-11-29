@@ -134,6 +134,8 @@ router.post(
         unitId: t.unitId || null,
         title: t.title,
         minutes: t.minutes,
+        priorityRank: t.priorityRank ?? null,
+        reason: t.reason ?? null,
         checklist: t.checklist,
         done: false,
         materials: pickForTask(t, materials, profile.stage).map((id) => materialCard(matMap.get(id))),

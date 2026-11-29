@@ -5,7 +5,7 @@ import { api, apiWithConfirm } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useApi } from '../hooks/useApi';
 import { loadGuest } from '../lib/guest';
-import { DAYS, dayOfWeek, ddayLabel, formatDate, minutesLabel, monthGrid, todayKST, weekRange, addDays, EXAM_TYPE, diffDays } from '../lib/format';
+import { DAYS, dayOfWeek, ddayLabel, formatDate, minutesLabel, monthGrid, todayKST, weekRange, addDays, EXAM_TYPE, diffDays, CONFIDENCE } from '../lib/format';
 import { EmptyState, ErrorBox, Loading, Notice, PageHeader } from '../components/ui';
 import { TaskList } from '../components/StudyCards';
 import SignupPrompt from '../components/SignupPrompt';
@@ -29,6 +29,77 @@ function dayStatus(date, tasks, plan, today) {
   if (date < plan.createdDate || date > plan.examDate) return '계획 범위 밖';
   if (Array.isArray(plan.studyDays) && !plan.studyDays.includes(dayOfWeek(date))) return '휴식일';
   return '과제 없음';
+}
+
+// 스케줄 알고리즘이 과목별 시간을 나눈 근거 (AI가 아니라 규칙 기반 계산)
+function AllocationBasis({ stats }) {
+  if (!stats?.subjects?.length) return null;
+  const pace = stats.paceDetail;
+  return (
+    <details className="acc-item basis">
+      <summary>
+        <span className="acc-title">과목별 배분 근거 보기</span>
+        <span className="muted small">규칙 기반 알고리즘</span>
+      </summary>
+      <div className="basis-body">
+        <ul className="basis-formula small">
+          <li>
+            <strong>우선순위 P</strong> = (1 − 과목 진도율) × 취약 가중치 w → 같은 날 먼저 배치할 과목과 첫 학습일 과목을 정해요.
+          </li>
+          <li>
+            <strong>취약 가중치 w</strong> = 1 + 자신감 보정(낮음 0.3 · 보통 0.1 · 높음 0) + 0.5 × 오답 비중, 1.0~1.5로 제한해요.
+          </li>
+          <li>
+            <strong>필요 학습량</strong> = 단원 표준 학습 시간 × (1 − 단원 진도율) × w × 학습 단계 배율 × 개인 학습 속도 계수. 과목별 배정 시간은 이 값에 비례해요.
+          </li>
+          <li>
+            하루를 50분 안팎의 블록으로 나눠 블록마다 다른 과목을 배정해요. 블록마다 <strong>예상 진도율</strong>로 P를 다시 계산해 가장 큰 과목을 골라서,
+            진도가 가장 낮은 과목부터 끌어올리고 수준이 비슷해지면 함께 번갈아 진행해요(최저 진도 우선). 과목 안에서는 단원 순서를 지켜요.
+          </li>
+        </ul>
+        <div className="table-wrap">
+          <table className="table" style={{ minWidth: 640 }}>
+            <thead>
+              <tr>
+                <th scope="col">순위</th>
+                <th scope="col">과목</th>
+                <th scope="col">진도율</th>
+                <th scope="col">자신감</th>
+                <th scope="col">오답 비중</th>
+                <th scope="col">w</th>
+                <th scope="col">P</th>
+                <th scope="col">필요 학습량</th>
+                <th scope="col">배정 시간(비율)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stats.subjects.map((s) => (
+                <tr key={s.subjectId}>
+                  <td>{s.rank}</td>
+                  <td>{s.subjectName}</td>
+                  <td>{s.rate}%</td>
+                  <td>{CONFIDENCE[s.confidence] || '미입력'}</td>
+                  <td>{s.weakShare}%</td>
+                  <td>{s.w.toFixed(2)}</td>
+                  <td>{s.priority.toFixed(2)}</td>
+                  <td>{minutesLabel(s.needMinutes)}</td>
+                  <td>
+                    {minutesLabel(s.plannedMinutes)} ({s.sharePct}%)
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">
+          개인 학습 속도 계수 {(pace?.factor ?? stats.pace ?? 1).toFixed(2)}
+          {pace?.count
+            ? ` · 완료 기록 ${pace.count}건의 실제/계획 시간 ${pace.raw}배를 기록 수만큼 반영(기록 10건분은 1.0으로 가정)`
+            : ' · 실제 학습 시간 기록이 쌓이면 표준 학습 시간을 내 속도에 맞게 보정해요'}
+        </p>
+      </div>
+    </details>
+  );
 }
 
 function calendarKeyDate(key, date, view) {
@@ -186,6 +257,7 @@ export default function Schedule() {
           {w.message}
         </Notice>
       ))}
+      <AllocationBasis stats={plan.stats} />
       <ErrorBox error={actionErr} />
 
       <div className="cal-toolbar">

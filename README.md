@@ -43,13 +43,13 @@ cd client && npm install && npm run dev     # http://localhost:5173
 - `npm run seed -- --prod`는 시험 일정·과목·학습 자료를 시드 파일 내용으로 **덮어씁니다**(관리자 화면에서 고친 내용도 되돌아감). 실행 전에 팀에 먼저 알려 주세요.
 - `firestore.rules`·`firestore.indexes.json`을 바꾼 경우에만 저장소 루트에서 `firebase deploy --only firestore:rules,firestore:indexes`를 실행합니다. 배포 후 몇 분 동안은 인덱스 생성 중이라 일부 화면이 "일시적인 서버 오류"를 낼 수 있습니다.
 - 관리자 권한은 `cd server && npm run set-admin -- 이메일`로 부여합니다(해당 계정 재로그인 후 적용).
-- **데모 계정** `demo@jcm.test` / `Demo1234!` — 필기 준비 3주째 시나리오(레벨테스트 중급, 지난 3주 과제 17/21 완료, 오답 12건, 북마크 2개)로 모든 화면을 바로 확인할 수 있습니다. 데이터를 처음 상태로 되돌리려면 `cd server && node scripts/seedDemoUser.js --prod`, 삭제는 `--prod --remove`. 이 계정 데이터만 지우고 다시 만들며, 같은 이메일의 일반 사용자 계정이면 중단합니다.
+- **데모 계정** `demo@jcm.test` / `Demo1234!` — 필기 준비 3주째 시나리오(주말 포함 매일 2시간, 레벨테스트 중급, 지난 3주 학습 과제 약 80% 완료(35/44), 오답 12건, 북마크 2개)로 모든 화면을 바로 확인할 수 있습니다. 데이터를 처음 상태로 되돌리려면 `cd server && node scripts/seedDemoUser.js --prod`, 삭제는 `--prod --remove`. 이 계정 데이터만 지우고 다시 만들며, 같은 이메일의 일반 사용자 계정이면 중단합니다.
 - `.env`, `service-account.json`, `.firebaserc`는 git에 올라가지 않도록 설정돼 있습니다. **키 내용을 메신저·이슈·커밋에 붙여 넣지 마세요.** 유출이 의심되면 콘솔(프로젝트 설정 → 서비스 계정)에서 키를 삭제하고 새로 발급합니다.
 - AI 추천은 현재 `AI_PROVIDER=mock`(실제 AI 호출 없음)입니다. 실제 AI 키는 사용량만큼 과금되므로 쓸지 팀에서 정한 뒤 넣습니다.
 
 ### 4) 작업 후 확인
 ```bash
-cd server && npx jest       # 서버 테스트 82개 (Windows에서는 npm test 대신 npx jest)
+cd server && npx jest       # 서버 테스트 105개 (Windows에서는 npm test 대신 npx jest)
 ```
 - 화면 회귀 스크립트는 저장소 루트에서 `node 2026-10-17-auth-tests/2026-10-17-auth-regression.cjs`처럼 파일별로 실행합니다(`client`에서 `npm install` 필요). 일부 스크립트는 특정 화면 코드가 바뀌지 않았는지 검사하므로, 의도적으로 바꿨다면 스크립트도 함께 고칩니다. `2026-10-16-dashboard-regression.cjs`의 캐시 경로 항목 1개는 Windows 경로 구분자 차이로 실패합니다(기능 문제 아님).
 - 오류가 나면 서버 터미널의 `"event":"server.error"` 줄에 실제 원인이 찍힙니다. 화면에는 "일시적인 서버 오류"만 보입니다.
@@ -81,7 +81,7 @@ jcm/
 │  │  └─ lib/                # 날짜(Asia/Seoul), 스키마(zod), URL 검사, 로거
 │  ├─ seed/                  # 시험 일정·과목/단원·학습 자료 초기 데이터(JSON)
 │  ├─ scripts/               # seed.js, setAdmin.js, exportMasters.js
-│  ├─ tests/                 # Jest + Supertest (82개)
+│  ├─ tests/                 # Jest + Supertest (105개)
 │  └─ api/index.js, vercel.json   # Vercel Serverless 진입점
 ├─ 2026-??-??-*/             # 화면별 회귀 스크립트(node로 실행)
 └─ client/
@@ -139,9 +139,9 @@ npm run dev                      # http://localhost:5173
 
 ### 테스트
 ```bash
-cd server && npx jest --coverage   # 단위·통합·시나리오 82개 + 커버리지 (macOS·Linux는 npm test도 가능)
+cd server && npx jest --coverage   # 단위·통합·시나리오 105개 + 커버리지 (macOS·Linux는 npm test도 가능)
 ```
-- `scheduler.test.js` — 시험일까지 30/90/180일: 일별 배정 ≤ 가용 시간, 시험 전날까지 종료, 미학습 단원 누락 0건, 재배분 3건
+- `scheduler.test.js` — 시험일까지 30/90/180일: 일별 배정 ≤ 가용 시간, 시험 전날까지 종료, 미학습 단원 누락 0건, 재배분 3건 / 과목 우선순위·최저 진도 우선 교차 배치(데모 계정 재현, 단조성·비례·격차 축소) / 개인 학습 속도 계수
 - `weakness-progress.test.js` — 취약도 상위 3개가 수작업 계산과 일치, 진도율 오차 0, 대체 추천 자료가 모두 허브 자료
 - `e2e.test.js` — 가입 → 조건 입력 → 스케줄 → 완료 기록 → 오답 → 재배분 → AI/대체 추천 → 타 사용자 접근 차단 → 관리자 권한 → 탈퇴 후 데이터 0건
 - `api.test.js` — 401/400 오류 형식, 경곗값(0.5h·12h·30분 단위), 100KB 제한, CORS, 보안 헤더
@@ -169,7 +169,7 @@ cd server && npx jest --coverage   # 단위·통합·시나리오 82개 + 커버
 | UC-01 회원 관리 | `pages/Auth.jsx`, `pages/Profile.jsx`, `routes/me.js` (5회 실패 시 재설정 안내, 탈퇴 재인증·`recursiveDelete`) |
 | UC-01 확장: 가입 직후 레벨테스트 | `pages/LevelTest.jsx`, `services/levelTest.js`, `routes/study.js` `/level-test` (필기 15문항 + 실기 5문항, 총 20문항 서버 채점 → 수준·추천 학습 단계·과목별 자신감, 학습 계획 기본값으로 사용) |
 | UC-02 시험 정보·학습 조건 | `pages/Onboarding.jsx`, `routes/study.js` (회차 선택 시 시험일 자동, **새 시험일은 최소 30일 전**, `POST /api/plans/estimate`로 하루 필요 학습 시간 추천·부족 시 시간/요일 조정 안내) |
-| UC-03 스케줄 생성·조회 | `services/scheduler.js` `buildPlan` (T_i 공식, 학습 단계별 총정리 비율 10/15/25/40%, 60% 미만 핵심 단원 우선), `pages/Schedule.jsx` |
+| UC-03 스케줄 생성·조회 | `services/scheduler.js` `buildPlan` (T_i 공식, 학습 단계별 총정리 비율 10/15/25/40%, 60% 미만 핵심 단원 우선, **과목 우선순위 P = (1−진도율)×w 기반 최저 진도 우선 교차 배치**, 개인 학습 속도 계수), `pages/Schedule.jsx` (과목별 배분 근거 표). 설계 근거: [`docs/학습량-산정-근거.md`](docs/학습량-산정-근거.md) |
 | UC-04 오늘 할 일·재배분 | `routes/study.js` `/today`, `scheduler.redistribute` (빈 학습일 → 넘치면 총정리 기간 대체) |
 | UC-05 진도 체크 | `routes/insights.js` `/progress`, `pages/Progress.jsx` (선행 학습 시 오늘 이후 과제 축소·삭제, 차이 20%p 이상 재생성 제안) |
 | UC-06 오답·취약 유형 | `routes/wrongNotes.js`, `services/weakness.js` (r = 1.5/1.0/0.5, 1,000자 제한) |
