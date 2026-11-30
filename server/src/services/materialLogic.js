@@ -50,9 +50,7 @@ function selectCandidates({ materials, weakTop = [], subjects = [], max = 20 }) 
     .map(([m]) => m);
 }
 
-// 규칙 기반 추천: 취약 유형·복습 필요 단원·진도 낮은 과목·기출 회독 후보 중에서 가중치 무작위로 3개를 고른다.
-// 버튼을 누를 때마다 다른 조합이 나오도록 하되, 첫 주제는 항상 취약 유형(있다면)에서 고른다.
-// rng를 넘기면 결과를 고정할 수 있다(테스트용). previousTitles는 직전 추천 제목으로, 되풀이를 줄이는 데 쓴다.
+// 규칙 기반 추천: 취약 유형·복습 단원·진도 낮은 과목·기출 회독 후보에서 가중치 무작위로 3개(첫 주제는 취약 유형 우선)
 function ruleBasedRecommend({ weakTop = [], subjects = [], materials = [], rng = Math.random, previousTitles = [] }) {
   const pool = shuffle(materials.filter(usable), rng);
   const used = new Set();

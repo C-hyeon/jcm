@@ -5,7 +5,6 @@ import { Dialog, ErrorBox, ExternalLink, ProgressBar } from './ui';
 import { api } from '../api/client';
 import { ddayLabel, EXAM_TYPE, formatDate, MATERIAL_TYPE, minutesLabel, UNDERSTANDING } from '../lib/format';
 
-// 시험일까지 남은 기간
 export function DdayHero({ exam, today, extra }) {
   if (!exam) return null;
   return (
@@ -61,7 +60,6 @@ export function MaterialLinks({ materials }) {
   );
 }
 
-// 오늘 할 일 카드
 export function TaskCard({ task, onChange, onRequireLogin, readOnly = false }) {
   const [logOpen, setLogOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -251,7 +249,6 @@ function StudyLogForm({ task, error, onClose, onSave }) {
   );
 }
 
-// 과목별 진도 막대
 export function SubjectBars({ subjects, compact = false }) {
   return (
     <ul className={`subject-bars ${compact ? 'compact' : ''}`}>

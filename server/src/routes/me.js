@@ -30,8 +30,7 @@ function view(uid, u, isAdmin) {
   };
 }
 
-// 신규 사용자 문서의 기본값. 가입 직후 GET과 PUT이 동시에 도착할 수 있으므로
-// 이 기본값은 "문서가 없을 때만" 원자적으로 기록해야 한다 (기존 값 덮어쓰기 금지).
+// 가입 직후 GET과 PUT이 동시에 올 수 있어, 기본값은 문서가 없을 때만 기록한다.
 function newUserDoc(user) {
   return {
     email: user.email,
@@ -51,7 +50,7 @@ router.get(
     let snap = await ref.get();
     if (!snap.exists) {
       try {
-        // create()는 문서가 이미 있으면 실패하므로, 그 사이 PUT이 저장한 닉네임·동의를 덮어쓰지 않는다.
+        // create()는 문서가 있으면 실패 → 그 사이 PUT이 저장한 값을 덮어쓰지 않는다.
         await ref.create(newUserDoc(req.user));
         log('auth.signup', { user: hashUid(req.user.uid), provider: req.user.provider });
       } catch (e) {
@@ -79,7 +78,7 @@ router.put(
     }
     if (consent) update.consentAgreedAt = new Date().toISOString();
     const ref = userRef(req.user.uid);
-    // PUT이 GET보다 먼저 도착해 문서를 처음 만드는 경우에도 role·createdAt 등 기본값을 채운다.
+    // PUT이 먼저 도착해 문서를 만들 때도 기본값을 채운다.
     const created = await db().runTransaction(async (tx) => {
       const cur = await tx.get(ref);
       const patch = { email: req.user.email, ...update, updatedAt: FieldValue.serverTimestamp() };

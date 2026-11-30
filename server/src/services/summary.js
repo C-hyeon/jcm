@@ -43,9 +43,8 @@ async function getLearningSummary(uid, { today, examType: examTypeArg, withPlan 
   const weak = scoresFromStats(statsSnap.exists ? statsSnap.data().tags : {}, today);
   const levelBySubject = user.levelTest?.bySubject || {};
 
-  // 진도율(rate)과 성취도 근거(achievement)는 서로 다른 값이다.
-  // - rate: 학습 완료 기록(완료 체크·직접 입력)으로 갱신한 단원 진도를 표준 학습 시간으로 가중 평균 → "얼마나 다뤘나"
-  // - achievement: 레벨테스트 정답 수, 단원별 이해도 자기평가, 오답 취약 비중 → "얼마나 알고 있나"의 근거를 합치지 않고 그대로 보여 준다
+  // rate(진도율): 학습 완료 기록 기준, "얼마나 다뤘나"
+  // achievement(성취도 근거): 레벨테스트·이해도·오답 비중을 합치지 않고 그대로, "얼마나 알고 있나"
   const subjectsOut = subjects.map((s) => ({
     id: s.id,
     name: s.name,

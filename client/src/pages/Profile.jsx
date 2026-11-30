@@ -93,7 +93,7 @@ function ProfileForm({ user, me, refreshMe, exams }) {
         setPhase('writing');
         await api('/api/me', { method: 'PUT', body: { nickname, targetExamId: draft.targetExamId || null } });
         if (!mounted.current) return;
-        // A confirmed write is never repeated when only the follow-up read failed.
+        // 저장은 성공하고 다시 읽기만 실패했으면 저장을 반복하지 않는다.
         written.current = true;
       }
       setPhase('refreshing');

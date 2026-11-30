@@ -256,7 +256,6 @@ function MemberHome() {
   );
 }
 
-// 비회원
 function GuestHome() {
   const navigate = useNavigate();
   const guest = loadGuest();

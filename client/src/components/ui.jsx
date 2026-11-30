@@ -117,7 +117,6 @@ export function PageHeader({ title, desc, actions }) {
   );
 }
 
-// 외부 자료 링크
 export function ExternalLink({ href, children, className = '' }) {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={className}>

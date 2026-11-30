@@ -11,12 +11,12 @@ const MIN_PREP_DAYS = 30; // 시험일 입력 시 최소 준비 기간(일)
 const HOUR_STEP_MIN = 30; // 하루 학습 시간 입력 단위(분)
 const MAX_DAILY_MIN = 12 * 60; // 하루 학습 시간 상한(분)
 
-// 과목 교차 배치 (docs/학습량-산정-근거.md 3장)
+// 과목 교차 배치 (README 7.3)
 // 하루를 SESSION_MIN(50분) 안팎의 블록으로 나눠 블록마다 다른 과목을 배정한다. 하루 2시간 → 2과목, 3시간 → 3과목
 const SESSION_MIN = 50;
 const MAX_SUBJECTS_PER_DAY = 3;
 
-// 개인 학습 속도 보정 (docs/학습량-산정-근거.md 4장)
+// 개인 학습 속도 보정 (README 7.4)
 // 속도 계수 = 완료 과제의 실제 학습 시간 합 ÷ 계획 시간 합. 기록이 적을 때 흔들리지 않도록
 // 가상 표본 PACE_PRIOR_TASKS건(계수 1.0)을 섞어 수축하고, 0.7~1.5 범위로 제한한다.
 const PACE_PRIOR_TASKS = 10;
@@ -203,13 +203,9 @@ function subjectSlots(capacity) {
   return Math.max(1, Math.min(MAX_SUBJECTS_PER_DAY, Math.round(capacity / SESSION_MIN)));
 }
 
-// 과목 교차 배치 — 최저 진도 우선(max-min fairness, water-filling)
-// queue는 과목 안에서 단원 순서대로 정렬돼 있다. 하루를 블록으로 나눠 블록마다
-//  ① 단계(phase)가 가장 앞선 과목 중 ② 오늘 아직 배정하지 않은 과목 중
-//  ③ 동적 우선순위 P' = (1 − 예상 진도율) × w 가 가장 큰 과목을 고른다. 동률이면 처음 우선순위(rank) 순.
-//     예상 진도율 = 현재 과목 진도율 + (100 − 현재 진도율) × (지금까지 배정한 시간 ÷ 과목 배분 시간)
-// 진도가 가장 낮은(취약한) 과목부터 끌어올리고, 다른 과목과 수준이 비슷해지면 함께 번갈아 진행한다.
-// 모든 과목의 예상 진도율이 학습 기간 끝에 함께 100%(배분량 소진)에 도달한다. 과목 안의 단원 순서는 바꾸지 않는다.
+// 최저 진도 우선 교차 배치(max-min fairness). 블록마다 phase가 가장 앞서고 오늘 아직 안 고른 과목 중
+// P' = (1 − 예상 진도율) × w 가 가장 큰 과목을 고른다(동률이면 rank 순). 과목 안의 단원 순서는 유지한다.
+// 예상 진도율 = 현재 진도율 + (100 − 현재 진도율) × (배정한 시간 ÷ 과목 배분 시간)
 function packInterleaved(queue, dates, capacity, { even = true, infoOf = () => null } = {}) {
   const groups = new Map();
   queue.forEach((q) => {
@@ -479,10 +475,8 @@ function buildPlan(input) {
   };
 }
 
-// 하루 필요 학습 시간 추천
-// 남은 학습량(단원별 표준 시간 × (1 - 진도) × 자신감·취약 가중치 × 학습 단계 배율)을
-// 총정리 기간을 뺀 학습일 수로 나눠 하루 필요 시간을 구한다. 총정리 기간도 같은 시간을 쓰므로
-// "복습 포함 총 필요 시간 ÷ 전체 학습일"과 같다. (예: 복습 포함 60시간 ÷ 20일 = 하루 3시간)
+// 하루 필요 학습 시간 = 남은 학습량 ÷ (학습일 − 총정리 일수). 총정리 기간도 같은 시간을 쓰므로
+// "복습 포함 총 필요 시간 ÷ 전체 학습일"과 같다(예: 60시간 ÷ 20일 = 하루 3시간).
 function loadForDays(needMinutes, dateCount, stage) {
   const reviewDays = needMinutes > 0 ? reviewDayCount(dateCount, stage) : dateCount;
   const learnDays = dateCount - reviewDays;

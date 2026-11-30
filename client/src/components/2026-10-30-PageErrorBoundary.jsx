@@ -35,6 +35,6 @@ class PageBoundary extends Component {
 
 export default function PageErrorBoundary({ children }) {
   const { pathname } = useLocation();
-  // A rejected lazy import stays cached until reload; route changes reset only the page boundary.
+  // 화면 이동 시 페이지 경계만 초기화(실패한 lazy import는 새로고침 전까지 캐시됨)
   return <PageBoundary key={pathname}>{children}</PageBoundary>;
 }
