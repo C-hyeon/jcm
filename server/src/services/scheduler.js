@@ -11,12 +11,12 @@ const MIN_PREP_DAYS = 30; // 시험일 입력 시 최소 준비 기간(일)
 const HOUR_STEP_MIN = 30; // 하루 학습 시간 입력 단위(분)
 const MAX_DAILY_MIN = 12 * 60; // 하루 학습 시간 상한(분)
 
-// 과목 교차 배치 (README 7.3)
+// 과목 교차 배치 (README 5.2)
 // 하루를 SESSION_MIN(50분) 안팎의 블록으로 나눠 블록마다 다른 과목을 배정한다. 하루 2시간 → 2과목, 3시간 → 3과목
 const SESSION_MIN = 50;
 const MAX_SUBJECTS_PER_DAY = 3;
 
-// 개인 학습 속도 보정 (README 7.4)
+// 개인 학습 속도 보정 (README 5.3)
 // 속도 계수 = 완료 과제의 실제 학습 시간 합 ÷ 계획 시간 합. 기록이 적을 때 흔들리지 않도록
 // 가상 표본 PACE_PRIOR_TASKS건(계수 1.0)을 섞어 수축하고, 0.7~1.5 범위로 제한한다.
 const PACE_PRIOR_TASKS = 10;
